@@ -1,0 +1,164 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>せどり出品補助</title>
+<style>
+  body { font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 16px; }
+  video { width: 100%; background: #000; border-radius: 8px; }
+  input, select, textarea { width: 100%; font-size: 18px; padding: 10px; box-sizing: border-box; margin: 6px 0; }
+  textarea { height: 110px; }
+  button { width: 100%; font-size: 18px; padding: 12px; margin: 6px 0; }
+  label { font-weight: bold; display: block; margin-top: 10px; }
+  #msg { color: #c00; min-height: 1.5em; }
+  .row { display: flex; gap: 8px; }
+  .row button { flex: 1; }
+</style>
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+</head>
+<body>
+<h2>せどり出品補助</h2>
+
+<video id="video" playsinline muted></video>
+<div class="row">
+  <button id="start">カメラ開始</button>
+  <button id="stop">カメラ停止</button>
+</div>
+<div id="msg"></div>
+
+<label>ISBN（手入力もできます）</label>
+<input id="isbn" type="tel" inputmode="numeric" placeholder="9784...">
+
+<label>ASIN（任意）</label>
+<input id="asin" type="text" placeholder="B0...">
+
+<label>仕入れ値（円）</label>
+<input id="cost" type="tel" inputmode="numeric" placeholder="100">
+
+<label>コンディション</label>
+<select id="cond">
+  <option value="new">新品</option>
+  <option value="like_new">ほぼ新品</option>
+  <option value="very_good">非常に良い</option>
+  <option value="good">良い</option>
+  <option value="acceptable">可</option>
+</select>
+
+<label>コンディション説明文（編集できます）</label>
+<textarea id="desc"></textarea>
+
+<label>SKU</label>
+<input id="sku" type="text" readonly>
+<div class="row">
+  <button id="makeSku">SKUを作る</button>
+  <button id="copySku">SKUをコピー</button>
+</div>
+<button id="copyDesc">説明文をコピー</button>
+
+<h3>検索</h3>
+<button id="amazon">Amazonで検索</button>
+<button id="mercari">メルカリで検索</button>
+<button id="yahoo">ヤフオクで検索</button>
+<button id="clear">クリア</button>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const video = $('video');
+const msg = $('msg');
+let reader = null;
+
+const DESCRIPTIONS = {
+  new: '新品・未開封です。丁寧に梱包してお届けします。',
+  like_new: '中古品ですが、ほぼ新品の状態です。使用感はほとんどありません。丁寧に梱包してお届けします。',
+  very_good: '中古品です。多少の使用感はありますが、状態は良好です。書き込みや線引きはありません。丁寧に梱包してお届けします。',
+  good: '中古品です。使用感やカバーの擦れ・日焼けがあります。書き込みや線引きはありません。丁寧に梱包してお届けします。',
+  acceptable: '中古品です。使用感・傷み・日焼けなどがあります。読むのに支障はありません。丁寧に梱包してお届けします。'
+};
+
+function fillDesc() { $('desc').value = DESCRIPTIONS[$('cond').value]; }
+$('cond').onchange = fillDesc;
+fillDesc();
+
+function isIsbn(code) { return /^97[89]\d{10}$/.test(code); }
+
+async function startCamera() {
+  msg.textContent = '';
+  if (!window.ZXing) {
+    msg.textContent = '読み取り部品を読み込めませんでした。手入力してください。';
+    return;
+  }
+  try {
+    const hints = new Map();
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13]);
+    reader = new ZXing.BrowserMultiFormatReader(hints);
+    await reader.decodeFromConstraints(
+      { video: { facingMode: 'environment' } },
+      video,
+      (result) => {
+        if (result && isIsbn(result.getText())) {
+          $('isbn').value = result.getText();
+          if (navigator.vibrate) navigator.vibrate(100);
+          stopCamera();
+          makeSku();
+        }
+      }
+    );
+  } catch (e) {
+    msg.textContent = 'カメラを開始できませんでした。手入力してください。';
+  }
+}
+
+function stopCamera() {
+  if (reader) { reader.reset(); reader = null; }
+}
+
+function pad(n) { return String(n).padStart(2, '0'); }
+
+function makeSku() {
+  const key = $('asin').value.trim() || $('isbn').value.replace(/\D/g, '');
+  if (!key) { msg.textContent = 'ISBNかASINを入力してください。'; return; }
+  const cost = $('cost').value.replace(/\D/g, '') || '0';
+  const d = new Date();
+  const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes());
+  $('sku').value = key + '-' + stamp + '-' + cost;
+  msg.textContent = '';
+}
+
+async function copyText(text, label) {
+  if (!text) { msg.textContent = 'コピーする内容がありません。'; return; }
+  try {
+    await navigator.clipboard.writeText(text);
+    msg.style.color = '#080';
+    msg.textContent = label + 'をコピーしました。';
+  } catch (e) {
+    msg.style.color = '#c00';
+    msg.textContent = 'コピーできませんでした。長押しでコピーしてください。';
+  }
+  setTimeout(() => { msg.style.color = '#c00'; }, 2500);
+}
+
+function openSearch(base) {
+  const v = $('isbn').value.replace(/\D/g, '');
+  if (!v) { msg.textContent = 'ISBNを入力してください。'; return; }
+  msg.textContent = '';
+  window.open(base + v, '_blank');
+}
+
+$('start').onclick = startCamera;
+$('stop').onclick = stopCamera;
+$('makeSku').onclick = makeSku;
+$('copySku').onclick = () => copyText($('sku').value, 'SKU');
+$('copyDesc').onclick = () => copyText($('desc').value, '説明文');
+$('clear').onclick = () => {
+  ['isbn', 'asin', 'cost', 'sku'].forEach((id) => { $(id).value = ''; });
+  msg.textContent = '';
+};
+$('amazon').onclick = () => openSearch('https://www.amazon.co.jp/s?k=');
+$('mercari').onclick = () => openSearch('https://jp.mercari.com/search?keyword=');
+$('yahoo').onclick = () => openSearch('https://auctions.yahoo.co.jp/search/search?p=');
+</script>
+</body>
+</html>
+
